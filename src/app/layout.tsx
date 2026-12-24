@@ -1,28 +1,33 @@
 import type { Metadata } from 'next'
-import { Inter, JetBrains_Mono } from 'next/font/google'
+import localFont from 'next/font/local'
 import { ClerkProvider } from '@clerk/nextjs'
 import { LayoutShell } from '@/components/layout/LayoutShell'
 import './globals.css'
 
 /**
- * Inter — primary typeface. Variable font, optimized via next/font.
- * Same family Linear, Stripe Docs, and Vercel use.
+ * Inter — primary typeface. Variable font, self-hosted (src/app/fonts) so the build
+ * never depends on fetching fonts from Google. Same family Linear, Stripe Docs, and
+ * Vercel use.
  */
-const inter = Inter({
-  subsets: ['latin'],
+const inter = localFont({
+  src: './fonts/inter-latin-var.woff2',
+  weight: '400 700',
+  style: 'normal',
   variable: '--font-sans',
   display: 'swap',
-  weight: ['400', '500', '600', '700'],
+  fallback: ['system-ui', 'sans-serif'],
 })
 
 /**
- * JetBrains Mono — used in code blocks, inline code, mono eyebrows.
+ * JetBrains Mono — used in code blocks, inline code, mono eyebrows. Self-hosted.
  */
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ['latin'],
+const jetbrainsMono = localFont({
+  src: './fonts/jetbrains-mono-latin-var.woff2',
+  weight: '400 600',
+  style: 'normal',
   variable: '--font-mono',
   display: 'swap',
-  weight: ['400', '500', '600'],
+  fallback: ['ui-monospace', 'SFMono-Regular', 'monospace'],
 })
 
 export const metadata: Metadata = {
