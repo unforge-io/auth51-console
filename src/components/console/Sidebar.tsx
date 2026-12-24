@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { useControlPlane } from '@/lib/console/controlPlane'
 import { useSidebarWidth, MIN_WIDTH, MAX_WIDTH } from '@/lib/console/sidebarWidth'
 import { ControlPlaneSwitcher } from './ControlPlaneSwitcher'
@@ -11,19 +11,16 @@ import { cn } from '@/lib/utils'
 /**
  * Sidebar — Linear-style. Tight, monochromatic, themed via CSS variables.
  *
- * Sections:
- *  - Control Plane switcher (top, like kubectl context)
- *  - Overview
- *  - Agents (Discovered / Registered)
- *  - Workflows
- *  - Security (Threats / Audit / Policies)
- *  - Infrastructure (Runtimes / Verifiers / Resources)
- *  - MCP
- *  - Performance / Evals (coming)
- *  - Settings (bottom)
+ * Organised by LIFECYCLE (the "Auth51 Console UI" plan):
+ *  - Set up: identity provider, how auth51 fits together, connecting the authority
+ *  - Administration
+ *      In pipeline — what was seen but is not registered or governed yet
+ *      In live operation — what is registered and enforced
+ *      Policy — the criteria, how governance is generated, and how it is enforced
+ *  - Access, and other tools that sit outside the lifecycle
  *
- * Items show "Soon" badge when not yet implemented. We keep them visible
- * so the user understands the full surface; they just aren't clickable.
+ * Groups collapse. A planned item opens a page that says what it will show and what
+ * exists today, so there are no dead links.
  */
 
 type NavItem = {
@@ -31,7 +28,10 @@ type NavItem = {
   href?: string
   badge?: 'soon'
   count?: number
-  indent?: boolean
+  /** Nested items (a collapsible group). A group may also have its own href. */
+  children?: NavItem[]
+  /** Other paths that should highlight this item (e.g. a run opened from it). */
+  match?: string[]
 }
 
 type NavSection = {
@@ -43,61 +43,61 @@ const SECTIONS: NavSection[] = [
   {
     items: [
       { label: 'Overview', href: '/console' },
-      { label: 'Get started', href: '/console/onboarding' },
-      { label: 'Studio', href: '/console/studio' },
+      { label: 'Studio', href: '/console/studio', match: ['/console/workforce'] },
     ],
   },
   {
-    heading: 'Agents',
+    heading: 'Set up',
     items: [
-      { label: 'Discovered', href: '/console/agents/discovered', indent: true },
-      { label: 'Registered', href: '/console/agents/registered', indent: true },
-      { label: 'Grants',     href: '/console/agents/grants', indent: true },
+      { label: 'Identity provider', href: '/console/setup/identity' },
+      { label: 'How auth51 fits together', href: '/console/setup/architecture', children: [
+        { label: 'Connect your authority', href: '/console/onboarding' },
+      ] },
     ],
   },
   {
-    heading: 'Workflows',
+    heading: 'Administration',
     items: [
-      { label: 'Inferred',   href: '/console/workflows/inferred',   indent: true },
-      { label: 'Registered', href: '/console/workflows/registered', indent: true },
+      { label: 'In pipeline', children: [
+        { label: 'MCP registry', href: '/console/pipeline/mcp' },
+        { label: 'Unregistered workflows', href: '/console/workflows/inferred' },
+        { label: 'Unregistered agents', href: '/console/agents/discovered' },
+        { label: 'Non-MCP tools', href: '/console/pipeline/tools' },
+      ] },
+      { label: 'In live operation', children: [
+        { label: 'Workflows', children: [
+          { label: 'Registered workflows', href: '/console/workflows/registered' },
+          { label: 'Traces', href: '/console/executions' },
+        ] },
+        { label: 'Agents', href: '/console/agents/registered', children: [
+          { label: 'Grants', href: '/console/agents/grants' },
+        ] },
+        { label: 'Non-MCP tools', href: '/console/live/tools' },
+        { label: 'MCP servers', href: '/console/live/mcp' },
+      ] },
+      { label: 'Policy', children: [
+        { label: 'Policy automation criteria', href: '/console/policy/criteria' },
+        { label: 'Generation', href: '/console/policy/generation' },
+        { label: 'Enforcement', children: [
+          { label: 'Automation', href: '/console/policy/enforcement' },
+          { label: 'HITL control', href: '/console/policy/hitl' },
+        ] },
+      ] },
     ],
   },
   {
     heading: 'Security',
     items: [
-      { label: 'Threats',   href: '/console/security/threats',   indent: true },
-      { label: 'Audit log', href: '/console/security/audit',     indent: true },
-      { label: 'Policies',  href: '/console/security/policies',  indent: true },
-    ],
-  },
-  {
-    heading: 'Infrastructure',
-    items: [
-      { label: 'Runtimes',  href: '/console/infra/runtimes',  badge: 'soon', indent: true },
-      { label: 'Verifiers', href: '/console/infra/verifiers', badge: 'soon', indent: true },
-      { label: 'Resources', href: '/console/infra/resources', indent: true },
+      { label: 'Threats', href: '/console/security/threats' },
+      { label: 'Audit log', href: '/console/security/audit' },
     ],
   },
   {
     heading: 'Access',
     items: [
-      { label: 'Members', href: '/console/settings/members', indent: true },
-      { label: 'API keys', href: '/console/settings/api-keys', indent: true },
-      { label: 'Workload identities', href: '/console/settings/workload-identities', indent: true },
-    ],
-  },
-  {
-    heading: 'Integrations',
-    items: [
-      { label: 'MCP', href: '/console/mcp', badge: 'soon', indent: true },
-    ],
-  },
-  {
-    heading: 'Observability',
-    items: [
-      { label: 'Executions',  href: '/console/executions', indent: true },
-      { label: 'Performance', href: '/console/perf',  badge: 'soon', indent: true },
-      { label: 'Evals',       href: '/console/evals', badge: 'soon', indent: true },
+      { label: 'Members', href: '/console/settings/members' },
+      { label: 'API keys', href: '/console/settings/api-keys' },
+      { label: 'Workload identities', href: '/console/settings/workload-identities' },
     ],
   },
 ]
@@ -107,6 +107,7 @@ const FOOTER_ITEMS: NavItem[] = [
 ]
 
 export function Sidebar() {
+  const groups = useClosedGroups()
   const { width, setWidth } = useSidebarWidth()
   const [dragging, setDragging] = useState(false)
   const startX = useRef(0)
@@ -132,6 +133,7 @@ export function Sidebar() {
   }, [dragging, setWidth])
 
   return (
+    <ClosedGroupsContext.Provider value={groups}>
     <aside
       style={{ width: `${width}px`, minWidth: MIN_WIDTH, maxWidth: MAX_WIDTH }}
       className="relative shrink-0 border-r border-c-border bg-c-bg flex flex-col"
@@ -157,7 +159,7 @@ export function Sidebar() {
             )}
             <ul className="space-y-0.5">
               {section.items.map((item) => (
-                <NavLink key={item.label} item={item} />
+                <NavNode key={item.label} item={item} depth={0} />
               ))}
             </ul>
           </div>
@@ -168,7 +170,7 @@ export function Sidebar() {
       <div className="border-t border-c-border px-2 py-3">
         <ul className="space-y-0.5">
           {FOOTER_ITEMS.map((item) => (
-            <NavLink key={item.label} item={item} />
+            <NavNode key={item.label} item={item} depth={0} />
           ))}
         </ul>
       </div>
@@ -189,24 +191,93 @@ export function Sidebar() {
         )}
       />
     </aside>
+    </ClosedGroupsContext.Provider>
   )
 }
 
-function NavLink({ item }: { item: NavItem }) {
-  const pathname = usePathname()
+function isActivePath(item: NavItem, pathname: string): boolean {
+  const own = item.href ? pathname === item.href : false
+  const extra = (item.match ?? []).some((m) => pathname === m || pathname.startsWith(m + '/'))
+  return own || extra
+}
+
+function containsActive(item: NavItem, pathname: string): boolean {
+  return isActivePath(item, pathname) || (item.children ?? []).some((c) => containsActive(c, pathname))
+}
+
+const OPEN_KEY = 'auth51.sidebar.closed'
+
+function useClosedGroups() {
+  const [closed, setClosed] = useState<Set<string>>(new Set())
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(OPEN_KEY)
+      if (raw) setClosed(new Set(JSON.parse(raw) as string[]))
+    } catch { /* storage unavailable: everything stays open */ }
+  }, [])
+  const toggle = (id: string) => setClosed((prev) => {
+    const next = new Set(prev)
+    if (next.has(id)) next.delete(id); else next.add(id)
+    try { window.localStorage.setItem(OPEN_KEY, JSON.stringify([...next])) } catch { /* ignore */ }
+    return next
+  })
+  return { closed, toggle }
+}
+
+const ClosedGroupsContext = createContext<ReturnType<typeof useClosedGroups> | null>(null)
+
+function NavNode({ item, depth, path = '' }: { item: NavItem; depth: number; path?: string }) {
+  const pathname = usePathname() ?? ''
+  const groups = useContext(ClosedGroupsContext)
+  const id = `${path}/${item.label}`
+  const hasChildren = !!item.children?.length
+  // A group that contains the current page is always shown open.
+  const open = !hasChildren || containsActive(item, pathname) || !groups?.closed.has(id)
+
+  return (
+    <li>
+      <NavLink item={item} depth={depth} active={isActivePath(item, pathname)}
+        expandable={hasChildren} open={open} onToggle={() => groups?.toggle(id)} />
+      {hasChildren && open && (
+        <ul className="space-y-0.5 mt-0.5">
+          {item.children!.map((c) => <NavNode key={c.label} item={c} depth={depth + 1} path={id} />)}
+        </ul>
+      )}
+    </li>
+  )
+}
+
+function NavLink({ item, depth, active, expandable, open, onToggle }: {
+  item: NavItem
+  depth: number
+  active: boolean
+  expandable: boolean
+  open: boolean
+  onToggle: () => void
+}) {
   const { currentContext } = useControlPlane()
-  const isActive = item.href && pathname === item.href
   const disabled = item.badge === 'soon' || !currentContext
 
-  const inner = (
+  const label = (
     <span className={cn(
-      'group flex items-center gap-2 px-2 py-1.5 rounded-md text-[13px] transition-colors',
-      item.indent && 'pl-3',
-      isActive
+      'group flex items-center gap-1.5 py-1.5 pr-2 rounded-md text-[13px] transition-colors',
+      active
         ? 'bg-c-surface text-c-text font-medium'
         : 'text-c-text-2 hover:bg-c-surface hover:text-c-text',
       disabled && 'opacity-50 cursor-not-allowed hover:bg-transparent',
-    )}>
+    )} style={{ paddingLeft: `${8 + depth * 12}px` }}>
+      {expandable ? (
+        <button type="button" onClick={(e) => { e.preventDefault(); e.stopPropagation(); onToggle() }}
+          aria-label={open ? `Collapse ${item.label}` : `Expand ${item.label}`} aria-expanded={open}
+          className="shrink-0 inline-flex h-4 w-4 items-center justify-center rounded text-c-text-3 hover:text-c-text focus-visible:outline focus-visible:outline-1 focus-visible:outline-c-accent">
+          <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden
+            className={cn('transition-transform', open ? 'rotate-90' : '')}>
+            <path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+      ) : (
+        <span className="shrink-0 w-4" aria-hidden />
+      )}
       <span className="truncate flex-1">{item.label}</span>
       {item.count !== undefined && (
         <span className="text-[10px] font-mono text-c-text-3 px-1.5 py-0.5 rounded bg-c-surface-2">
@@ -222,12 +293,15 @@ function NavLink({ item }: { item: NavItem }) {
   )
 
   if (disabled || !item.href) {
-    return <li>{inner}</li>
+    // A pure group: the whole row toggles it.
+    return expandable && !disabled
+      ? <div role="button" tabIndex={0} onClick={onToggle}
+          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle() } }}
+          className="cursor-pointer select-none">{label}</div>
+      : <div>{label}</div>
   }
 
   return (
-    <li>
-      <Link href={item.href} className="block no-underline">{inner}</Link>
-    </li>
+    <Link href={item.href} className="block no-underline" aria-current={active ? 'page' : undefined}>{label}</Link>
   )
 }

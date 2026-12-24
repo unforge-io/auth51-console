@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useControlPlane } from '@/lib/console/controlPlane'
 import {
   listExecutions, getExecutionTrace, formatRegisteredAt, recordApproval, recordValuePin,
@@ -77,6 +77,13 @@ export default function ExecutionsPage() {
       setError(e instanceof AuthorityError ? e.message : String(e))
     }
   }, [currentContext])
+
+  // Deep link: /console/executions?execution=<id> opens that run (used by HITL control).
+  useEffect(() => {
+    if (!currentContext) return
+    const wanted = new URLSearchParams(window.location.search).get('execution')
+    if (wanted && selectedRef.current !== wanted) void openTrace(wanted)
+  }, [currentContext, openTrace])
 
   // Send a person's verdict to the Authority, then refresh so the gate shows as decided.
   const decide = useCallback(async (gate: ExecutionGate, send: () => Promise<unknown>) => {
