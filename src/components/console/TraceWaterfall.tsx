@@ -42,6 +42,8 @@ const KIND_STYLE: Record<string, string> = {
   rs: 'bg-c-success/15 text-c-success border-c-success/40',
   llm: 'bg-c-warning/15 text-c-text border-c-border',
   tool: 'bg-c-surface-2 text-c-text-2 border-c-border',
+  // The run was held for a person (human approval / value pin) — the client's wait.
+  gate: 'bg-c-warning/15 text-c-warning border-c-warning/40',
 }
 
 // The workforce opens an explicit `tool <name>` span (carrying `auth51.tool`) around

@@ -943,6 +943,30 @@ export type ExecutionSummary = {
   status: string
   mode: string
   created_at: number
+  /** Human gates this run is waiting on right now (0 when none / an older Authority). */
+  pending_gates?: number
+}
+
+/**
+ * A run waiting on a person: a step the Authority held for a human approval or a value
+ * pin. Recorded by the Authority for ANY client, so the same controls work for a studio
+ * pack and for a customer's own auth51-client app.
+ */
+export type ExecutionGate = {
+  execution_id: string
+  step: string
+  kind: 'approval' | 'value_pin' | string
+  status: 'pending' | 'approved' | 'pinned' | 'denied' | string
+  agent_id: string
+  action: string
+  /** value_pin: the parameters a person must confirm. */
+  targets: string[]
+  /** The arguments the agent attempted — what the person is being asked to allow. */
+  proposed?: Record<string, unknown> | null
+  reason: string
+  decided_by?: string | null
+  decided_at?: number | null
+  created_at: number
 }
 
 export type ExecutionTrace = {
@@ -961,6 +985,63 @@ export type ExecutionTrace = {
     created_at: number
   }>
   spans: Array<Record<string, unknown>>
+  /** The human gates this run hit, pending and decided (absent on an older Authority). */
+  gates?: ExecutionGate[]
+}
+
+async function postGovernance(
+  ctx: ControlPlaneContext,
+  path: string,
+  body: Record<string, unknown>,
+  what: string,
+): Promise<Record<string, unknown>> {
+  // The approver scope: the verdict is attributed to the signed-in person.
+  const token = await getAccessToken(ctx, 'approve:escalation')
+  const url = `${ctx.endpoint.replace(/\/$/, '')}/v1/governance/${path}`
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) {
+    let detail: unknown
+    try { detail = await res.json() } catch { detail = await res.text() }
+    throw new AuthorityError(`${what} failed (HTTP ${res.status})`, res.status, detail)
+  }
+  return await res.json() as Record<string, unknown>
+}
+
+/**
+ * Approve or deny a run's held step. Recorded at the Authority against the run + step;
+ * the waiting agent — wherever it runs — picks the verdict up and carries on or stops.
+ */
+export async function recordApproval(
+  ctx: ControlPlaneContext,
+  executionId: string,
+  step: string,
+  decision: 'approve' | 'deny',
+  appId?: string,
+): Promise<Record<string, unknown>> {
+  return postGovernance(ctx, 'approval', {
+    app_id: appId ?? ctx.appId ?? 'Patchet', execution_id: executionId, step, decision,
+  }, 'Approval')
+}
+
+/**
+ * Pin (or deny) the value(s) of a run's value-bound step. The pinned values are what the
+ * Authority freezes into the token; an action that later uses different values is denied.
+ */
+export async function recordValuePin(
+  ctx: ControlPlaneContext,
+  executionId: string,
+  step: string,
+  pins: Record<string, unknown>,
+  decision: 'pin' | 'deny',
+  appId?: string,
+): Promise<Record<string, unknown>> {
+  return postGovernance(ctx, 'value-pin', {
+    app_id: appId ?? ctx.appId ?? 'Patchet', execution_id: executionId, step, pins, decision,
+  }, 'Value pin')
 }
 
 export async function listExecutions(
