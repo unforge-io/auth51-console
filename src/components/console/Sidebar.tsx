@@ -77,6 +77,7 @@ const SECTIONS: NavSection[] = [
       ] },
       { label: 'Policy', children: [
         { label: 'Policy automation criteria', href: '/console/policy/criteria' },
+        { label: 'Consequence tiers', href: '/console/security/policies' },
         { label: 'Generation', href: '/console/policy/generation' },
         { label: 'Enforcement', children: [
           { label: 'Automation', href: '/console/policy/enforcement' },
