@@ -1119,6 +1119,169 @@ export async function listConsequences(
   return (await res.json()) as ConsequenceList
 }
 
+// ── Policy automation criteria: the org's consequence-tier policy ──────────────
+
+/** One consequence tier: how actions are classified into it and how hard it is guarded. */
+export type TierRuleWire = {
+  name: string
+  rank: number
+  /** Guard strength per evidence state: unobserved / observed_untrusted / observed_trusted. */
+  guards: Record<string, string>
+  /** The weakest guard the tier may ever have. */
+  floor: string
+  risk_values: string[]
+  tags: string[]
+  name_patterns: string[]
+}
+
+export type TierPolicyWire = {
+  default_tier: string
+  read_pattern: string
+  min_support: number
+  unknown_floor: string
+  value_caps: Record<string, unknown>
+  tiers: TierRuleWire[]
+}
+
+export type TierPolicyView = {
+  source: 'default' | 'org'
+  version: number
+  policy: TierPolicyWire
+  tiers_ranked: string[]
+  default_policy: TierPolicyWire
+  /** Present on an update: what the saved edit loosened (empty when it only tightened). */
+  loosenings?: string[]
+}
+
+/** The org's governing consequence-tier policy (the shipped default until the org edits it). */
+export async function getTierPolicy(ctx: ControlPlaneContext): Promise<TierPolicyView> {
+  const token = await getAccessToken(ctx, 'read:agents')
+  const url = `${ctx.endpoint.replace(/\/$/, '')}/v1/governance/policy`
+  const res = await fetch(url, { headers: { 'Authorization': `Bearer ${token}` } })
+  if (!res.ok) {
+    let detail: unknown
+    try { detail = await res.json() } catch { detail = await res.text() }
+    throw new AuthorityError(`Policy fetch failed (HTTP ${res.status})`, res.status, detail)
+  }
+  return await res.json() as TierPolicyView
+}
+
+/** Thrown when an edit loosens existing guards and was not confirmed. */
+export class PolicyLooseningError extends Error {
+  constructor(public loosenings: string[]) {
+    super('This policy loosens existing guards')
+    this.name = 'PolicyLooseningError'
+  }
+}
+
+/**
+ * Replace the org's policy. An edit that loosens anything is refused by the Authority
+ * (HTTP 409) unless `confirmLoosening` is set; that refusal becomes a
+ * `PolicyLooseningError` listing exactly what would be loosened.
+ */
+export async function updateTierPolicy(
+  ctx: ControlPlaneContext,
+  policy: TierPolicyWire,
+  confirmLoosening = false,
+): Promise<TierPolicyView> {
+  const token = await getAccessToken(ctx, 'manage:clients')
+  const url = `${ctx.endpoint.replace(/\/$/, '')}/v1/governance/policy`
+  const res = await fetch(url, {
+    method: 'PUT',
+    headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ policy, confirm_loosening: confirmLoosening }),
+  })
+  if (res.status === 409) {
+    const body = await res.json().catch(() => ({})) as { detail?: { loosenings?: string[] } }
+    throw new PolicyLooseningError(body.detail?.loosenings ?? [])
+  }
+  if (!res.ok) {
+    let detail: unknown
+    try { detail = await res.json() } catch { detail = await res.text() }
+    throw new AuthorityError(`Policy update failed (HTTP ${res.status})`, res.status, detail)
+  }
+  return await res.json() as TierPolicyView
+}
+
+// ── Tool inventory: non-MCP operations, live and in pipeline ───────────────────
+
+/** A registered operation on a resource server the app touches. */
+export type LiveTool = {
+  rs_id: string
+  method: string
+  path: string
+  operation_id?: string | null
+  scope: string
+  tier?: string | null
+  /** Agents whose standing grant covers it. */
+  granted_to: string[]
+  /** Agents that may call it only after escalation (step-up). */
+  escalation_for: string[]
+  allowed: number
+  denied: number
+  last_used?: number | null
+}
+
+/** An operation agents tried that their grant does not cover. */
+export type PipelineTool = {
+  scope: string
+  rs_id?: string | null
+  method?: string | null
+  path?: string | null
+  /** Whether the operation is in the authority's catalog at all. */
+  registered: boolean
+  operation_id?: string | null
+  tier?: string | null
+  agents_tried: string[]
+  granted_to: string[]
+  attempts: number
+  /** Attempts an observe-mode grant let through (they would be denied when enforcing). */
+  allowed_in_observe: number
+  last_seen: number
+}
+
+export type ToolInventory = {
+  app_id: string
+  live: LiveTool[]
+  pipeline: PipelineTool[]
+  window: number
+  decisions_scanned: number
+}
+
+/** The app's non-MCP operations: registered ones (live) and ones tried outside a grant (pipeline). */
+export async function getToolInventory(ctx: ControlPlaneContext, appId?: string): Promise<ToolInventory> {
+  const app = appId ?? ctx.appId ?? 'Patchet'
+  const token = await getAccessToken(ctx, 'read:agents')
+  const url = `${ctx.endpoint.replace(/\/$/, '')}/v1/governance/${encodeURIComponent(app)}/tools`
+  const res = await fetch(url, { headers: { 'Authorization': `Bearer ${token}` } })
+  if (!res.ok) {
+    let detail: unknown
+    try { detail = await res.json() } catch { detail = await res.text() }
+    throw new AuthorityError(`Tool inventory fetch failed (HTTP ${res.status})`, res.status, detail)
+  }
+  return await res.json() as ToolInventory
+}
+
+/** Human gates across every run of the app, newest first: the HITL inbox. */
+export async function listAppGates(
+  ctx: ControlPlaneContext,
+  status: 'pending' | 'all' = 'pending',
+  appId?: string,
+): Promise<ExecutionGate[]> {
+  const app = appId ?? ctx.appId ?? 'Patchet'
+  const token = await getAccessToken(ctx, 'read:agents')
+  const url = `${ctx.endpoint.replace(/\/$/, '')}/v1/governance/${encodeURIComponent(app)}/gates`
+    + `?status=${status}`
+  const res = await fetch(url, { headers: { 'Authorization': `Bearer ${token}` } })
+  if (!res.ok) {
+    let detail: unknown
+    try { detail = await res.json() } catch { detail = await res.text() }
+    throw new AuthorityError(`Gates fetch failed (HTTP ${res.status})`, res.status, detail)
+  }
+  const body = await res.json() as { gates: ExecutionGate[] }
+  return body.gates ?? []
+}
+
 async function _governancePost(
   ctx: ControlPlaneContext, path: string, body: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
