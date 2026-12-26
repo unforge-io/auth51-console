@@ -6,21 +6,25 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { useControlPlane } from '@/lib/console/controlPlane'
 import { useSidebarWidth, MIN_WIDTH, MAX_WIDTH } from '@/lib/console/sidebarWidth'
 import { ControlPlaneSwitcher } from './ControlPlaneSwitcher'
+import { useCanSetUp } from '@/lib/console/setupAccess'
 import { cn } from '@/lib/utils'
 
 /**
  * Sidebar — Linear-style. Tight, monochromatic, themed via CSS variables.
  *
  * Organised by LIFECYCLE (the "Auth51 Console UI" plan):
- *  - Set up: identity provider, how auth51 fits together, connecting the authority
+ *  - Overview, Studio, How auth51 works — for everyone
  *  - Administration
  *      In pipeline — what was seen but is not registered or governed yet
  *      In live operation — what is registered and enforced
  *      Policy — the criteria, how governance is generated, and how it is enforced
- *  - Access, and other tools that sit outside the lifecycle
+ *  - Security, Access
+ *  - Set up — last, and only for setup administrators (see lib/console/setupAccess.ts):
+ *    accounts, identity providers, the authority server, the base policy
  *
- * Groups collapse. A planned item opens a page that says what it will show and what
- * exists today, so there are no dead links.
+ * Every level collapses, section headings included, and remembers its state. A section
+ * or group containing the current page is always shown open. A planned item opens a page
+ * that says what it will show and what exists today, so there are no dead links.
  */
 
 type NavItem = {
@@ -37,6 +41,8 @@ type NavItem = {
 type NavSection = {
   heading?: string
   items: NavItem[]
+  /** Shown only to people allowed to run setup. */
+  setupOnly?: boolean
 }
 
 const SECTIONS: NavSection[] = [
@@ -44,15 +50,7 @@ const SECTIONS: NavSection[] = [
     items: [
       { label: 'Overview', href: '/console' },
       { label: 'Studio', href: '/console/studio', match: ['/console/workforce'] },
-    ],
-  },
-  {
-    heading: 'Set up',
-    items: [
-      { label: 'Identity provider', href: '/console/setup/identity' },
-      { label: 'How auth51 fits together', href: '/console/setup/architecture', children: [
-        { label: 'Connect your authority', href: '/console/onboarding' },
-      ] },
+      { label: 'How auth51 works', href: '/console/architecture' },
     ],
   },
   {
@@ -101,6 +99,28 @@ const SECTIONS: NavSection[] = [
       { label: 'Workload identities', href: '/console/settings/workload-identities' },
     ],
   },
+  {
+    heading: 'Set up',
+    setupOnly: true,
+    items: [
+      { label: 'Account and identity', children: [
+        { label: 'Account', children: [
+          { label: 'Active Directory / Entra ID', href: '/console/setup/account/directory' },
+          { label: 'Existing IdP as admin', href: '/console/setup/account/existing-idp' },
+        ] },
+        { label: 'Identity provider', children: [
+          { label: 'auth51 IdP', children: [
+            { label: 'Network boundary', href: '/console/setup/idp/network' },
+          ] },
+          { label: 'Bring your own IdP', children: [
+            { label: 'Trusted issuer', href: '/console/setup/idp/trusted-issuer' },
+          ] },
+        ] },
+        { label: 'Authority server', href: '/console/onboarding' },
+        { label: 'Base policy', href: '/console/setup/base-policy' },
+      ] },
+    ],
+  },
 ]
 
 const FOOTER_ITEMS: NavItem[] = [
@@ -109,6 +129,7 @@ const FOOTER_ITEMS: NavItem[] = [
 
 export function Sidebar() {
   const groups = useClosedGroups()
+  const { allowed: canSetUp } = useCanSetUp()
   const { width, setWidth } = useSidebarWidth()
   const [dragging, setDragging] = useState(false)
   const startX = useRef(0)
@@ -151,19 +172,8 @@ export function Sidebar() {
 
       {/* Nav sections */}
       <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-4">
-        {SECTIONS.map((section, sIdx) => (
-          <div key={sIdx}>
-            {section.heading && (
-              <div className="px-2 mb-1.5 text-[10px] font-semibold tracking-wider uppercase text-c-text-3">
-                {section.heading}
-              </div>
-            )}
-            <ul className="space-y-0.5">
-              {section.items.map((item) => (
-                <NavNode key={item.label} item={item} depth={0} />
-              ))}
-            </ul>
-          </div>
+        {SECTIONS.filter((section) => !section.setupOnly || canSetUp).map((section, sIdx) => (
+          <NavSectionBlock key={section.heading ?? `section-${sIdx}`} section={section} />
         ))}
       </nav>
 
@@ -226,6 +236,38 @@ function useClosedGroups() {
 }
 
 const ClosedGroupsContext = createContext<ReturnType<typeof useClosedGroups> | null>(null)
+
+function NavSectionBlock({ section }: { section: NavSection }) {
+  const pathname = usePathname() ?? ''
+  const groups = useContext(ClosedGroupsContext)
+  if (!section.heading) {
+    return (
+      <ul className="space-y-0.5">
+        {section.items.map((item) => <NavNode key={item.label} item={item} depth={0} />)}
+      </ul>
+    )
+  }
+  const id = `section:${section.heading}`
+  const holdsCurrent = section.items.some((i) => containsActive(i, pathname))
+  const open = holdsCurrent || !groups?.closed.has(id)
+  return (
+    <div>
+      <button type="button" onClick={() => groups?.toggle(id)} aria-expanded={open}
+        className="w-full flex items-center gap-1 px-2 mb-1.5 text-[10px] font-semibold tracking-wider uppercase text-c-text-3 hover:text-c-text-2 focus-visible:outline focus-visible:outline-1 focus-visible:outline-c-accent rounded">
+        <svg viewBox="0 0 16 16" width="9" height="9" aria-hidden
+          className={cn('transition-transform shrink-0', open ? 'rotate-90' : '')}>
+          <path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        <span>{section.heading}</span>
+      </button>
+      {open && (
+        <ul className="space-y-0.5">
+          {section.items.map((item) => <NavNode key={item.label} item={item} depth={0} path={id} />)}
+        </ul>
+      )}
+    </div>
+  )
+}
 
 function NavNode({ item, depth, path = '' }: { item: NavItem; depth: number; path?: string }) {
   const pathname = usePathname() ?? ''

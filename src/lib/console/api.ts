@@ -460,10 +460,10 @@ export type App = {
 
 /**
  * List the org's Apps. An App is the namespace agents/workflows register under
- * and the unit an API key is scoped to. Needs `manage:clients`.
+ * and the unit an API key is scoped to. Any role may list them (`read:agents`).
  */
 export async function listApps(ctx: ControlPlaneContext): Promise<App[]> {
-  const token = await getAccessToken(ctx, 'manage:clients')
+  const token = await getAccessToken(ctx, 'read:agents')
   const url = `${ctx.endpoint.replace(/\/$/, '')}/apps`
   const res = await fetch(url, { headers: { 'Authorization': `Bearer ${token}` } })
   if (!res.ok) {
@@ -1184,7 +1184,9 @@ export async function updateTierPolicy(
   policy: TierPolicyWire,
   confirmLoosening = false,
 ): Promise<TierPolicyView> {
-  const token = await getAccessToken(ctx, 'manage:clients')
+  // Admins (manage:clients) and setup administrators (manage:setup) may change
+  // the policy; the authority grants whichever the person's role allows.
+  const token = await getAccessToken(ctx, 'manage:clients manage:setup')
   const url = `${ctx.endpoint.replace(/\/$/, '')}/v1/governance/policy`
   const res = await fetch(url, {
     method: 'PUT',
@@ -1329,3 +1331,128 @@ export async function confirmTierLower(
     app_id: app, tool_ref: opts.toolRef, agent_id: opts.agentId ?? '',
   })
 }
+
+// ── Set up › Trusted issuers (Phase 9, P9.2) ───────────────────────────────────
+// An organization's own identity providers (Okta, Entra ID, ForgeRock, Ping,
+// Keycloak, ...) whose tokens the authority accepts and exchanges for auth51
+// tokens, always inside this organization. Reads need read:agents; changes need
+// manage:setup, which only owners and setup administrators hold. v1-only routes.
+
+export type TrustedIssuer = {
+  id: number
+  display_name: string | null
+  issuer: string
+  expected_audience: string
+  jwks_uri: string | null
+  keys_pasted: boolean
+  key_ids: string[] | null
+  scopes: string[]
+  authority_audiences: string[]
+  require_client_auth: boolean
+  subject_claim: string
+  email_claim: string
+  required_claims: Record<string, string>
+  enabled: boolean
+  /** 'system' = managed by auth51 (read-only); 'organization' = yours. */
+  managed_by: 'system' | 'organization'
+  editable: boolean
+  created_at: number
+  updated_at: number | null
+  created_by: string | null
+  updated_by: string | null
+}
+
+export type TrustedIssuerInput = {
+  display_name?: string | null
+  issuer: string
+  expected_audience: string
+  jwks_uri?: string | null
+  jwks?: Record<string, unknown> | null
+  scopes?: string[]
+  require_client_auth?: boolean
+  subject_claim?: string
+  email_claim?: string
+  required_claims?: Record<string, string>
+  enabled?: boolean
+}
+
+export type TrustedIssuerChange = Partial<Omit<TrustedIssuerInput, 'issuer' | 'expected_audience'>>
+
+export type TrustedIssuerOptions = {
+  scopes: string[]
+  default_scopes: string[]
+  authority_audiences: string[]
+  private_networks_allowed: boolean
+}
+
+export type TokenTestResult =
+  | { ok: true; subject: string; email?: string | null; tenant: string; scopes: string[]; claims: Record<string, unknown> }
+  | { ok: false; error: string; claims?: Record<string, unknown> }
+
+export type SetupAuditEvent = {
+  id: number
+  at: number
+  actor: string
+  actor_email: string | null
+  action: string
+  target_type: string
+  target_id: string
+  before: Record<string, unknown> | null
+  after: Record<string, unknown> | null
+}
+
+async function authorityCall<T>(
+  ctx: ControlPlaneContext,
+  scope: string,
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  const token = await getAccessToken(ctx, scope)
+  const res = await fetch(`${ctx.endpoint.replace(/\/$/, '')}${path}`, {
+    method,
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  })
+  if (!res.ok) {
+    let detail: unknown
+    try { detail = await res.json() } catch { detail = await res.text() }
+    const msg = detail && typeof detail === 'object' && 'detail' in detail && typeof (detail as { detail: unknown }).detail === 'string'
+      ? (detail as { detail: string }).detail
+      : `${method} ${path} failed (HTTP ${res.status})`
+    throw new AuthorityError(msg, res.status, detail)
+  }
+  return (await res.json()) as T
+}
+
+export const listTrustedIssuers = (ctx: ControlPlaneContext) =>
+  authorityCall<TrustedIssuer[]>(ctx, 'read:agents', 'GET', '/v1/trusted-issuers')
+
+export const getTrustedIssuerOptions = (ctx: ControlPlaneContext) =>
+  authorityCall<TrustedIssuerOptions>(ctx, 'read:agents', 'GET', '/v1/trusted-issuers/options')
+
+export const createTrustedIssuer = (ctx: ControlPlaneContext, input: TrustedIssuerInput) =>
+  authorityCall<TrustedIssuer>(ctx, 'manage:setup', 'POST', '/v1/trusted-issuers', input)
+
+export const updateTrustedIssuer = (ctx: ControlPlaneContext, id: number, change: TrustedIssuerChange) =>
+  authorityCall<TrustedIssuer>(ctx, 'manage:setup', 'PATCH', `/v1/trusted-issuers/${id}`, change)
+
+export const deleteTrustedIssuer = (ctx: ControlPlaneContext, id: number) =>
+  authorityCall<{ deleted: number }>(ctx, 'manage:setup', 'DELETE', `/v1/trusted-issuers/${id}`)
+
+/** Check a token from the IdP against a saved (`id`) or draft (`config`) configuration.
+ *  Mints nothing and records nothing. */
+export const testTrustedIssuerToken = (
+  ctx: ControlPlaneContext,
+  token: string,
+  target: { id: number } | { config: TrustedIssuerInput },
+) => authorityCall<TokenTestResult>(ctx, 'manage:setup', 'POST', '/v1/trusted-issuers/test', { token, ...target })
+
+export const listSetupAudit = (ctx: ControlPlaneContext, targetType?: string) =>
+  authorityCall<SetupAuditEvent[]>(
+    ctx, 'read:agents', 'GET',
+    `/v1/setup/audit${targetType ? `?target_type=${encodeURIComponent(targetType)}` : ''}`,
+  )

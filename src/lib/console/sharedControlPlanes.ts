@@ -10,7 +10,11 @@ import { AuthError, getAuthorityToken } from './serverAuth'
 
 export async function forwardControlPlanes(method: string, suffix = '', body?: unknown) {
   try {
-    const { token } = await getAuthorityToken('manage:clients')
+    // Every role may list the org's authority servers; changing them needs an
+    // admin (manage:clients) or a setup administrator (manage:setup). Asking for
+    // both lets the authority grant whichever the person's role allows.
+    const scope = method === 'GET' ? 'read:agents' : 'manage:clients manage:setup'
+    const { token } = await getAuthorityToken(scope)
     const res = await fetch(`${MANAGED_AUTHORITY_URL}/v1/control-planes${suffix}`, {
       method,
       headers: {
